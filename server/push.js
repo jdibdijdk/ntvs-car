@@ -3,11 +3,11 @@ import { db, getRaw, setRaw } from './db.js';
 import { config } from './config.js';
 
 let vapid;
-export function initPush() {
-  let pub = process.env.VAPID_PUBLIC_KEY || getRaw('vapid_public');
-  let priv = process.env.VAPID_PRIVATE_KEY || getRaw('vapid_private');
+export async function initPush() {
+  let pub = config.vapidPublicKey || getRaw('vapid_public');
+  let priv = config.vapidPrivateKey || getRaw('vapid_private');
   if (!pub || !priv) {
-    const keys = webpush.generateVAPIDKeys();
+    const keys = await webpush.generateVAPIDKeys();
     pub = keys.publicKey;
     priv = keys.privateKey;
     setRaw('vapid_public', pub);

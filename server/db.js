@@ -1,13 +1,23 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { config } from './config.js';
+/**
+ * Camada de banco independente de plataforma. O servidor é escrito contra esta interface síncrona:
+ *   - Node.js            → backend "node:sqlite" (server/db-node.js)
+ *   - Cloudflare Workers → SQLite do Durable Object (cloudflare/do-sqlite.js)
+ * Um backend precisa expor: prepare(sql) → { get, all, run }, exec(sql), tx(fn) e close().
+ * `run` devolve { changes, lastInsertRowid }. Tudo é síncrono, então cada transição é atômica.
+ */
+let backend = null;
+export function useBackend(b) { backend = b; }
 
-mkdirSync(dirname(config.dbPath), { recursive: true });
-export const db = new DatabaseSync(config.dbPath);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+export const db = {
+  prepare: (sql) => backend.prepare(sql),
+  exec: (sql) => backend.exec(sql),
+  close: () => backend?.close?.(),
+};
 
-db.exec(`
+/** Transação reentrante. */
+export const tx = (fn) => backend.tx(fn);
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   login TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -91,24 +101,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-`);
+`;
 
-/** Transação reentrante (BEGIN IMMEDIATE). O SQLite síncrono + Node single-thread tornam as transições atômicas. */
-let depth = 0;
-export function tx(fn) {
-  if (depth > 0) return fn();
-  db.exec('BEGIN IMMEDIATE');
-  depth++;
-  try {
-    const out = fn();
-    db.exec('COMMIT');
-    return out;
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  } finally {
-    depth--;
-  }
+/** Cria as tabelas que faltam. Chamar uma vez na inicialização, depois de useBackend(). */
+export function initDb() {
+  backend.exec(SCHEMA);
+  cache = null;
 }
 
 export const DEFAULT_SETTINGS = {

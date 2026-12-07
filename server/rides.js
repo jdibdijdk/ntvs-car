@@ -205,6 +205,12 @@ export function sweep() {
   for (const r of db.prepare("SELECT id FROM rides WHERE status='searching'").all()) dispatchRide(r.id);
 }
 
+/** Há corrida procurando motorista ou oferta aguardando resposta? (o Durable Object usa isto para agendar o próximo "alarm") */
+export function hasSweepWork() {
+  return !!db.prepare("SELECT 1 AS x FROM rides WHERE status='searching' LIMIT 1").get()
+    || !!db.prepare("SELECT 1 AS x FROM ride_offers WHERE status='pending' LIMIT 1").get();
+}
+
 let timer = null;
 export function startSweeper() {
   if (timer) return;

@@ -1,4 +1,4 @@
-/* Service worker do NTVS Car — gerado pelo servidor: __BUILD__ e __PRECACHE__ são preenchidos a cada versão. */
+/* Service worker do NTVS Car — o servidor (ou o build do Cloudflare) preenche a versão e a lista de pré-cache nas duas linhas abaixo. */
 const BUILD = '__BUILD__';
 const PRECACHE = __PRECACHE__;
 const CACHE = `ntvs-car-${BUILD}`;

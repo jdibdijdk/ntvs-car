@@ -39,25 +39,27 @@ export function intParam(v, def, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-/** Limitador simples em memória (janela deslizante) — suficiente para uma instância. */
+/** Limitador simples em memória (janela deslizante) — suficiente para uma instância. Sem timers: poda ao usar. */
 export function rateLimiter({ windowMs, max, key = (req) => req.ip }) {
   const hits = new Map();
-  setInterval(() => {
-    const cutoff = Date.now() - windowMs;
-    for (const [k, arr] of hits) {
-      const kept = arr.filter((t) => t > cutoff);
-      if (kept.length) hits.set(k, kept); else hits.delete(k);
-    }
-  }, windowMs).unref();
+  let lastPrune = Date.now();
   return (req, res, next) => {
+    const t = Date.now();
+    const cutoff = t - windowMs;
+    if (t - lastPrune > windowMs) {
+      lastPrune = t;
+      for (const [k, arr] of hits) {
+        const kept = arr.filter((x) => x > cutoff);
+        if (kept.length) hits.set(k, kept); else hits.delete(k);
+      }
+    }
     const k = key(req);
-    const cutoff = Date.now() - windowMs;
-    const arr = (hits.get(k) || []).filter((t) => t > cutoff);
+    const arr = (hits.get(k) || []).filter((x) => x > cutoff);
     if (arr.length >= max) {
       res.set('Retry-After', String(Math.ceil(windowMs / 1000)));
       return res.status(429).json({ error: 'rate_limited', message: 'Muitas tentativas. Aguarde um instante e tente de novo.' });
     }
-    arr.push(Date.now());
+    arr.push(t);
     hits.set(k, arr);
     next();
   };

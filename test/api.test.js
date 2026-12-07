@@ -1,5 +1,6 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { startServer, makeUser, sleep } from './helpers.js';
 
 // Pontos de teste (aprox. 1 km entre si, latitude em graus: 0.009° ≈ 1 km)
@@ -11,6 +12,16 @@ describe('autenticação e permissões', () => {
   let srv, admin;
   before(async () => { srv = await startServer(); admin = srv.client(); await admin.login('admin', 'admin-pass-123'); });
   after(() => srv.stop());
+
+  test('service worker sai com versão e pré-cache preenchidos e sintaxe válida', async () => {
+    const res = await fetch(`${srv.base}/sw.js`);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.doesNotMatch(text, /__(BUILD|PRECACHE)__/);
+    assert.doesNotThrow(() => new vm.Script(text), 'sw.js precisa ser JavaScript válido');
+    assert.match(text, /const BUILD = '[0-9a-f]{10}'/);
+    assert.match(text, /"\/css\/app\.css"/);
+  });
 
   test('login inválido retorna 401 sem revelar qual campo errou', async () => {
     const r = await srv.client().post('/api/auth/login', { login: 'admin', password: 'errada' });

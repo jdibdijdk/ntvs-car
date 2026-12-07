@@ -1,8 +1,13 @@
 // Dados de DEMONSTRAÇÃO para testar o app localmente (não use em produção).
 //   npm run seed:demo      → cria 1 enfermeira, 3 motoristas e um local fictício do NTVS.
 // Todas as contas usam a senha "demo1234" e não exigem troca no primeiro acesso.
-import { db, setSettings } from '../server/db.js';
+import { config } from '../server/config.js';
+import { db, initDb, setSettings, useBackend } from '../server/db.js';
+import { openNodeBackend } from '../server/db-node.js';
 import { hashPassword } from '../server/auth.js';
+
+useBackend(openNodeBackend(config.dbPath));
+initDb();
 
 const PASSWORD = 'demo1234';
 const users = [
