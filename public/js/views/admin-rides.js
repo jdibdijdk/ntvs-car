@@ -31,7 +31,7 @@ export function createRides(el, { session }) {
   };
 
   mount(el, html`
-    <div class="page-head"><h1>Corridas</h1><a class="btn btn-secondary" id="csv" href="#" download>${raw(icon('file-down', 18))}Exportar CSV</a></div>
+    <div class="page-head"><h1>Corridas</h1><button class="btn btn-secondary" id="csv" type="button" data-act="rides-csv" data-busy="Gerando">${raw(icon('file-down', 18))}Exportar CSV</button></div>
     <form class="card card-pad toolbar" data-form="rides-filter" aria-label="Filtros">
       <div class="field"><label for="f-from">De</label><input class="input" type="date" id="f-from" name="from" value="${F.from}"></div>
       <div class="field"><label for="f-to">Até</label><input class="input" type="date" id="f-to" name="to" value="${F.to}"></div>
@@ -43,7 +43,6 @@ export function createRides(el, { session }) {
 
   function draw() {
     const box = $('#r-body', el);
-    $('#csv', el).href = `/api/admin/rides.csv?${params()}`;
     if (state === 'loading') return mount(box, html`<div class="card-pad stack" aria-hidden="true">${Array.from({ length: 5 }, () => html`<div class="skeleton sk-row"></div>`)}</div>`);
     if (state === 'error') return mount(box, errorState(error, 'rides-retry'));
     if (!rows.length) return mount(box, emptyState({ iconName: 'route', title: 'Nenhuma corrida encontrada', text: 'Ajuste o período ou os filtros para ver outras corridas.' }));
@@ -166,6 +165,16 @@ export function createRides(el, { session }) {
   onAction({
     'rides-open': (b) => openDetail(Number(b.dataset.id)),
     'rides-retry': () => load(),
+    // Baixa pela API (cookie ou sessão do Firebase) e entrega o arquivo como download do navegador.
+    'rides-csv': (btn) => withBusy(btn, async () => {
+      try {
+        const { blob, filename } = await api.download(`/admin/rides.csv?${params()}`);
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      } catch (e) { toast(e.message, { type: 'error' }); }
+    }),
     'rides-prev': () => { offset = Math.max(0, offset - PAGE); load(); },
     'rides-next': () => { offset += PAGE; load(); },
   });
@@ -175,6 +184,6 @@ export function createRides(el, { session }) {
     show() { if (first) { first = false; loadDrivers(); } load(); },
     refresh: load,
     onEvent(type) { if (type === 'ride' && el.closest('.view') && !el.closest('.view').hidden) load(); },
-    destroy() { alive = false; detailMap?.destroy(); offAction(['rides-open', 'rides-retry', 'rides-prev', 'rides-next']); },
+    destroy() { alive = false; detailMap?.destroy(); offAction(['rides-open', 'rides-retry', 'rides-csv', 'rides-prev', 'rides-next']); },
   };
 }

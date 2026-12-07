@@ -18,7 +18,11 @@
     "build:cf": "node scripts/build-cloudflare.js",
     "cf:dev": "npm run build:cf && wrangler dev",
     "deploy": "npm run build:cf && wrangler deploy",
-    "cf:logs": "wrangler tail"
+    "cf:logs": "wrangler tail",
+    "build:fb": "node scripts/build-firebase.js",
+    "emulators": "npm run build:fb -- --emulators && firebase emulators:start --config firebase.emulators.json --project demo-ntvs-car",
+    "test:firebase": "node scripts/test-firebase.js",
+    "deploy:fb": "npm run build:fb && firebase deploy --only firestore,hosting"
   },
   "dependencies": {
     "express": "^5.1.0",
@@ -26,6 +30,9 @@
   },
   "devDependencies": {
     "@fontsource/poppins": "^5.2.0",
+    "esbuild": "^0.28.2",
+    "firebase": "^13.4.0",
+    "firebase-tools": "^15.38.1",
     "leaflet": "^1.9.4",
     "lucide-static": "^1.88.0",
     "wrangler": "^4.171.1"

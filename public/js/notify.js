@@ -7,7 +7,15 @@ export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navi
 
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
-export async function pushStatus() {
+// Modo "local" (sem servidor de push, como no Firebase gratuito): só a permissão do navegador e a preferência `alerts`;
+// os avisos aparecem pelo próprio app enquanto ele estiver aberto (inclusive em segundo plano).
+export const localSupported = () => 'Notification' in window;
+
+export async function pushStatus({ local = false } = {}) {
+  if (local) {
+    const permission = localSupported() ? Notification.permission : 'denied';
+    return { supported: localSupported(), permission, subscribed: permission === 'granted' && !!prefs.get('alerts'), needsInstall: !localSupported() && isIOS() && !isStandalone(), local: true };
+  }
   const s = { supported: pushSupported(), permission: 'Notification' in window ? Notification.permission : 'denied', subscribed: false, needsInstall: false };
   // No iPhone, o push só existe para o app instalado na Tela de Início (iOS 16.4+).
   if (!s.supported) { s.needsInstall = isIOS() && !isStandalone(); return s; }
@@ -26,9 +34,11 @@ const b64ToBytes = (b64) => {
 };
 
 export async function enablePush(vapidKey) {
-  if (!pushSupported()) throw new Error('unsupported');
+  const local = !vapidKey;
+  if (local ? !localSupported() : !pushSupported()) throw new Error('unsupported');
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw Object.assign(new Error('denied'), { code: 'denied' });
+  if (local) { prefs.set('alerts', true); return true; }
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(vapidKey) });
@@ -36,13 +46,29 @@ export async function enablePush(vapidKey) {
   return true;
 }
 
-export async function disablePush() {
+export async function disablePush({ local = false } = {}) {
+  if (local) { prefs.set('alerts', false); return; }
   const reg = await navigator.serviceWorker?.getRegistration();
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {
     await api.post('/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
     await sub.unsubscribe().catch(() => {});
   }
+}
+
+/** Aviso do aparelho gerado pelo próprio app (sem servidor de push). Só quando o app não está em primeiro plano. */
+export async function notifyLocal(title, body, { tag, urgent = false, force = false } = {}) {
+  if (!localSupported() || Notification.permission !== 'granted' || !prefs.get('alerts')) return false;
+  if (!force && document.visibilityState === 'visible') return false;
+  const opts = {
+    body, tag, renotify: !!tag, icon: '/icons/icon-192.png', badge: '/icons/badge-96.png',
+    vibrate: urgent ? [300, 120, 300, 120, 300] : [160, 80, 160], requireInteraction: urgent, data: { url: '/' },
+  };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
+    return true;
+  } catch { return false; }
 }
 
 /** Reenvia a inscrição existente ao servidor (ex.: depois de novo login). */

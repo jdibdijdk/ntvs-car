@@ -33,7 +33,68 @@ Cada corrida guarda o trajeto GPS do motorista (trecho até o embarque e trecho 
 - Instala pela tela inicial, abre em tela cheia, atualiza sozinho (sem loja) e tem **notificações push** (Android; iPhone com iOS 16.4+ **depois de instalado** na tela de início).
 - Se um dia for preciso GPS com o app fechado, o caminho é empacotar esta mesma interface com **Capacitor** (APK/IPA) — ver "Limitações".
 
-## Rodando no Cloudflare (recomendado para o celular)
+## Rodando no Firebase (plano gratuito Spark)
+
+Opção **sem servidor e sem cartão**: Firebase Hosting (site), Authentication (e-mail/senha) e Firestore (banco em tempo real). Endereço `https://ntvs-car.web.app`. Não usa Cloud Functions (que exigem o plano pago Blaze).
+
+```
+Celular ──► Hosting ──► app (HTML/JS/CSS) + "backend" empacotado que roda no próprio navegador
+   └──────► Authentication (login)  ·  Firestore (dados e tempo real, protegido por firestore.rules)
+```
+
+Sem um servidor próprio, **a lógica do app roda no celular de cada pessoa** e quem garante a segurança são as **regras do Firestore** (`firestore.rules`). Elas impedem, por exemplo, que a enfermagem altere uma corrida de outra pessoa, que um motorista aceite uma oferta vencida ou conclua longe do destino, e que alguém vire administrador sem o código de instalação. As telas são as mesmas dos outros modos.
+
+### Passo a passo (projeto `ntvs-car`)
+
+1. No [console do Firebase](https://console.firebase.google.com/) → projeto **ntvs-car**:
+   - **Authentication → Sign-in method** → ative **E-mail/senha**.
+   - **Firestore Database → Criar banco de dados** → modo de produção, região `southamerica-east1` (São Paulo).
+2. Ainda no Firestore, crie o documento do **código de instalação** (ele autoriza criar o primeiro administrador; invente um valor longo e aleatório):
+   - coleção `config` → ID do documento `setup` → campo `code` (string), por exemplo `k9T2-pQ7v-Xe4M-…`.
+3. No computador, entre na sua conta Google e publique (regras, índices e site):
+
+```bash
+npm install
+npx firebase login
+npm run deploy:fb
+```
+
+4. Abra `https://ntvs-car.web.app`. Na primeira vez aparece **Configurar o NTVS Car**: informe o código do passo 2 e crie o administrador. Depois disso o código não vale mais (pode apagar o documento `config/setup`).
+5. Entre como administrador, vá em **Sistema → Local do NTVS** e marque o endereço real. Cadastre as pessoas em **Usuários**.
+
+> O `deploy:fb` **substitui** as regras de bloqueio total (`allow read, write: if false`) pelas regras do app. Se o deploy reclamar que não existe site do Hosting, abra **Hosting** no console e clique em *Começar*; depois repita o comando.
+> A configuração do projeto (`firebase/web-config.json`) é a "config da web" do Firebase: **não é segredo** — o que protege os dados são as regras. Opcional: em *Google Cloud → APIs e serviços → Credenciais*, restrinja a chave a `ntvs-car.web.app/*` e `ntvs-car.firebaseapp.com/*`.
+
+Para atualizar o app: `npm run deploy:fb`. Os celulares atualizam sozinhos (aparece o aviso para recarregar).
+
+### Testar no computador (emuladores, sem tocar no projeto real)
+
+Precisa de **Java 21+** (os emuladores do Firebase usam).
+
+```bash
+npm run test:firebase     # 13 testes: fluxo completo, e ataques às regras (cada perfil tentando o que não pode)
+npm run emulators         # app em http://127.0.0.1:5002 contra emuladores locais
+```
+
+Com o emulador ligado, crie o código de instalação de teste:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer owner" -H "Content-Type: application/json" \
+  -d '{"fields":{"code":{"stringValue":"codigo-de-teste-123456"}}}' \
+  "http://127.0.0.1:8081/v1/projects/demo-ntvs-car/databases/(default)/documents/config/setup"
+```
+
+### O que muda em relação ao Node/Cloudflare (leia antes de escolher)
+
+- **Sem push com o app fechado.** Não há servidor para enviar Web Push. Os avisos (nova oferta, motorista aceitou…) aparecem **enquanto o app está aberto**, inclusive em segundo plano, mas **não chegam se o app for fechado** ou o sistema o suspender. O motorista precisa manter o app aberto durante o turno (a tela fica acesa).
+- **O despacho "anda" pelo app da enfermagem.** A passagem ao próximo motorista (recusa ou 30 s sem resposta) é executada pelo celular de quem pediu a corrida — que por isso mantém a tela acesa enquanto procura. Se ela fechar o app no meio da busca, a busca fica parada até o app de **um administrador estar aberto** (assume após ~6 s) ou ela voltar.
+- **Segurança mais fraca que um servidor próprio.** A posição do motorista vem do celular dele: alguém com conhecimento técnico poderia falsear a posição ou a distância percorrida (a regra só aceita "concluir" perto do destino, por uma checagem aproximada). A enfermagem, tecnicamente, consegue ler a posição de motoristas disponíveis. Em troca, ninguém consegue alterar corridas alheias nem se promover a administrador. Para dados sensíveis ou uso em escala, prefira o servidor Node/Cloudflare.
+- **Redefinir senha** cria uma nova conta de login para a pessoa (o administrador vê a senha provisória uma vez, como nos outros modos).
+- **Cota gratuita** (confira os valores atuais em firebase.google.com/pricing): hoje 50 mil leituras e 20 mil gravações por dia. O app reduz as gravações de posição (motorista disponível: a cada 60 s; em corrida: a cada 15 s). Equipe pequena (≈10 motoristas) fica folgada; painéis de administração abertos o dia todo consomem mais leituras. Se a cota acabar, o app avisa e volta no dia seguinte.
+- Listas e estatísticas do administrador são calculadas no navegador a partir das últimas ~1000 corridas.
+- **Ainda não foi testado contra o Firebase de verdade** — apenas contra os emuladores (Firestore, Authentication e Hosting) e em navegador real. Faça um teste com 3 aparelhos (administrador, enfermagem e motorista) antes de usar no dia a dia.
+
+## Rodando no Cloudflare (alternativa com servidor próprio)
 
 O app inteiro roda na Cloudflare, **sem servidor para manter**: HTTPS automático, endereço `https://ntvs-car.<seu-usuario>.workers.dev` (ou domínio próprio) e instalação como app no Android pelo Chrome.
 
@@ -166,7 +227,7 @@ Tema **automático/claro/escuro** · tamanho do texto · notificações do apare
 
 - Senhas com **scrypt**; sessão por cookie `httpOnly` + `SameSite=Lax` (token opaco, só o hash fica no banco); proteção CSRF; limite de tentativas de login; CSP e demais cabeçalhos de segurança; troca de senha obrigatória no primeiro acesso.
 - A **localização do motorista só é coletada enquanto ele está disponível** e só enxergam: a administração e a enfermagem da corrida em andamento. O app guarda o trajeto das corridas para a administração — informe os motoristas (**LGPD**: finalidade, base legal e prazo de retenção devem ser definidos pela instituição).
-- Endereços digitados passam pelo servidor para consultar o Nominatim/OSRM; a identidade do usuário não é enviada.
+- Endereços digitados passam pelo servidor para consultar o Nominatim/OSRM; a identidade do usuário não é enviada. (No modo Firebase não há servidor: o navegador consulta o Nominatim/OSRM direto, e esses serviços veem o endereço IP do aparelho.)
 
 ## Limitações conhecidas (leia antes de usar em produção)
 
@@ -186,10 +247,13 @@ server/         API Express 5, despacho, SSE, push — código compartilhado ent
   index.js        servidor Node (estáticos + SQLite via node:sqlite)
 cloudflare/     Worker + Durable Object (worker.js), SQLite do DO, web push via WebCrypto
 wrangler.jsonc  configuração do deploy no Cloudflare
+firebase/       modo Firebase: client/ = "backend" que roda no navegador (auth, despacho, corridas, admin, tempo real)
+firestore.rules regras de segurança do Firestore (a única barreira nesse modo) · firestore.indexes.json · firebase.json
+test/firebase/  testes contra os emuladores: fluxo completo e tentativas de burlar as regras
 public/         PWA (JavaScript puro, sem build)
   js/views/       telas por perfil · js/ui.js componentes · js/map.js Leaflet
   sw.js           service worker (cache offline + push)
-scripts/        build do Cloudflare, teste de fumaça da API, seed de demonstração, ícones/vendor
+scripts/        build do Cloudflare e do Firebase, testes do Firebase, teste de fumaça da API, seed de demonstração, ícones/vendor
 test/           testes de integração
 ```
 

@@ -69,6 +69,69 @@ export function renderLogin(root, { onSuccess, notice }) {
   $('#login').focus();
 }
 
+/** Primeiro acesso (modo Firebase): cria o administrador inicial. Exige o código de instalação guardado no Firestore. */
+export function renderSetup(root, { onSuccess, notice }) {
+  mount(root, html`
+    <main class="auth">
+      <div class="auth-top">
+        <div class="brand-mark">${raw(brandMark(32))}</div>
+        <div>
+          <h1>Configurar o NTVS Car</h1>
+          <p class="muted">Crie o primeiro administrador. Depois dele, os demais usuários são cadastrados dentro do app.</p>
+        </div>
+      </div>
+      ${notice ? html`<div class="banner banner-warn" role="status" style="margin-bottom:16px">${raw(icon('info', 18))}<div>${notice}</div></div>` : ''}
+      <form class="auth-form" data-form="setup" novalidate>
+        <div class="field">
+          <label for="s-code">Código de instalação</label>
+          <div class="input-wrap has-icon">
+            ${raw(icon('key-round', 18))}
+            <input class="input" id="s-code" name="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="s-code-hint">
+          </div>
+          <span class="hint" id="s-code-hint">Está no campo <em>code</em> do documento <em>config/setup</em> do Firestore (veja o README).</span>
+        </div>
+        <div class="field">
+          <label for="s-name">Nome completo</label>
+          <div class="input-wrap has-icon">
+            ${raw(icon('user', 18))}
+            <input class="input" id="s-name" name="name" autocomplete="name" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="s-login">Usuário</label>
+          <div class="input-wrap has-icon">
+            ${raw(icon('user-round', 18))}
+            <input class="input" id="s-login" name="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="s-login-hint">
+          </div>
+          <span class="hint" id="s-login-hint">De 3 a 60 caracteres: letras, números, ponto, hífen ou @.</span>
+        </div>
+        ${passwordField({ id: 's-pass', name: 'password', label: 'Senha', autocomplete: 'new-password', hint: 'Use ao menos 8 caracteres.' })}
+        ${passwordField({ id: 's-pass2', name: 'confirm', label: 'Repita a senha', autocomplete: 'new-password' })}
+        <div class="form-error" id="setup-error" role="alert"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" data-busy="Criando">Criar administrador</button>
+      </form>
+      ${creditsBlock()}
+    </main>`);
+  onForm({
+    setup: async (form) => {
+      const err = $('#setup-error', form);
+      const setErr = (m, field) => { err.innerHTML = m ? `<div class="error-text">${icon('circle-alert', 16)}<span>${esc(m)}</span></div>` : ''; if (m && field) field.focus(); };
+      const code = form.code.value.trim(), name = form.name.value.trim(), login = form.login.value.trim(), password = form.password.value;
+      if (!code) return setErr('Informe o código de instalação.', form.code);
+      if (name.length < 2) return setErr('Informe o nome completo.', form.name);
+      if (!login) return setErr('Escolha um nome de usuário.', form.login);
+      if (password.length < 8) return setErr('A senha precisa ter ao menos 8 caracteres.', form.password);
+      if (password !== form.confirm.value) return setErr('As senhas não coincidem.', form.confirm);
+      setErr('');
+      try {
+        const data = await withBusy($('button[type=submit]', form), () => api.post('/setup', { code, name, login, password }));
+        await onSuccess(data);
+      } catch (e) { setErr(e.message); }
+    },
+  });
+  $('#s-code').focus();
+}
+
 export function showPasswordChange(root, { user, onDone }) {
   mount(root, html`
     <main class="auth">

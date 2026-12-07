@@ -1,7 +1,7 @@
 // Enfermagem: pede o motorista, acompanha a corrida no mapa, vê histórico e ajustes.
 import { api } from '../api.js';
 import { createMap, toLatLng } from '../map.js';
-import { getPosition, geoErrorMessage, permissionState } from '../geo.js';
+import { getPosition, geoErrorMessage, permissionState, keepAwake } from '../geo.js';
 import { searchPlaces, reverseGeocode, getRoute, estimate, haversine, etaSeconds, addressOf } from '../geoapi.js';
 import { beep, buzz } from '../notify.js';
 import {
@@ -572,18 +572,25 @@ export function create({ session, logout }) {
     });
     window.addEventListener('resize', onResize);
     onAction(actions);
-    tick = setInterval(updateCountdown, 1000);
+    tick = setInterval(() => { updateCountdown(); syncAwake(); }, 1000);
 
     render();
     locate({ silent: true });
     refresh();
     permissionState().then((s) => { if (s === 'denied') { S.gps = 'error'; S.gpsMsg = geoErrorMessage({ code: 1 }); render(); } });
   }
+  // No modo Firebase gratuito não há servidor: é o app da enfermagem que "empurra" a busca pelo próximo motorista.
+  // Por isso a tela fica acordada enquanto a corrida está sendo procurada.
+  let awakeOn = false;
+  function syncAwake() {
+    const want = session.config.backend === 'firebase' && S.ride?.status === 'searching';
+    if (want !== awakeOn) { awakeOn = want; keepAwake(want); }
+  }
   const onResize = debounce(() => { map?.invalidate(); fitView(); }, 200);
 
   return {
     mount: mountView,
-    unmount() { alive = false; clearInterval(tick); window.removeEventListener('resize', onResize); offAction(Object.keys(actions)); shell?.destroy(); hist?.destroy(); settings?.destroy(); map?.destroy(); },
+    unmount() { alive = false; clearInterval(tick); if (awakeOn) keepAwake(false); window.removeEventListener('resize', onResize); offAction(Object.keys(actions)); shell?.destroy(); hist?.destroy(); settings?.destroy(); map?.destroy(); },
     onEvent, refresh,
   };
 }

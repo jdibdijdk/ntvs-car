@@ -29,7 +29,7 @@ export function securityHeaders({ tileUrl, hsts }) {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
     'X-Frame-Options': 'DENY',
-    'Permissions-Policy': 'geolocation=(self), notifications=(self), camera=(), microphone=()',
+    'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
   };
   if (hsts) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   return h;

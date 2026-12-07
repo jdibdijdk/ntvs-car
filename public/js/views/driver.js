@@ -33,7 +33,8 @@ export function create({ session, logout }) {
   let viewKey = '';
 
   /* ───────── Localização ───────── */
-  const interval = () => (S.ride ? 5000 : 15000);
+  // Intervalos vêm da configuração: o modo Firebase gratuito grava a posição com menos frequência para poupar a cota.
+  const interval = () => (S.ride ? (session.config.loc_ride_ms ?? 5000) : (session.config.loc_idle_ms ?? 15000));
 
   function onPosition(p) {
     S.loc = p; S.gps = 'ok'; S.gpsMsg = '';

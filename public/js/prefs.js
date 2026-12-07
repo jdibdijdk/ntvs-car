@@ -1,6 +1,6 @@
-// Preferências do aparelho (tema, tamanho do texto, som, vibração) — ficam no localStorage.
+// Preferências do aparelho (tema, tamanho do texto, som, vibração, avisos locais) — ficam no localStorage.
 const KEY = 'ntvs.prefs';
-const DEFAULTS = { theme: 'auto', text: 'normal', sound: true, vibrate: true };
+const DEFAULTS = { theme: 'auto', text: 'normal', sound: true, vibrate: true, alerts: true };
 let state = { ...DEFAULTS };
 try { state = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* usa padrão */ }
 

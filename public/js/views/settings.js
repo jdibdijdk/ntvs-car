@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { prefs } from '../prefs.js';
 import { html, mount, raw, icon, onAction, onForm, offAction, openDialog, toast, withBusy, ROLE_LABEL, initials, $, esc, fmtDist } from '../ui.js';
-import { pushStatus, enablePush, disablePush, isIOS, isStandalone, pushSupported } from '../notify.js';
+import { pushStatus, enablePush, disablePush, notifyLocal, isIOS, isStandalone } from '../notify.js';
 import { permissionState, getPosition, geoErrorMessage } from '../geo.js';
 import { passwordFields } from './password-dialog.js';
 
@@ -20,11 +20,13 @@ const toggleRow = ({ id, title, sub, checked, disabled = false, lead }) => html`
 
 export function createSettings(el, { session, logout, version = '1.0.0' }) {
   const { user } = session;
+  // Sem chave de push (modo Firebase gratuito) os avisos são gerados pelo próprio app, com ele aberto.
+  const isLocal = !session.config.vapidPublicKey;
   let st = { push: null, geo: null, busy: false };
   let alive = true;
 
   async function refresh() {
-    [st.push, st.geo] = await Promise.all([pushStatus(), permissionState()]);
+    [st.push, st.geo] = await Promise.all([pushStatus({ local: isLocal }), permissionState()]);
     if (alive) render();
   }
 
@@ -38,7 +40,10 @@ export function createSettings(el, { session, logout, version = '1.0.0' }) {
     const denied = p.permission === 'denied';
     return html`
       ${toggleRow({ id: 'st-push', lead: p.subscribed ? 'bell' : 'bell-off', title: 'Notificações do aparelho', checked: p.subscribed, disabled: denied,
-        sub: denied ? 'Bloqueadas neste aparelho. Libere nas configurações do navegador ou do sistema.' : p.subscribed ? 'Ativas: você é avisado mesmo com o app fechado.' : 'Receba avisos de corridas mesmo com o app fechado.' })}
+        sub: denied ? 'Bloqueadas neste aparelho. Libere nas configurações do navegador ou do sistema.'
+          : p.local ? (p.subscribed ? 'Ativos: você é avisado enquanto o app estiver aberto, mesmo em segundo plano.' : 'Receba avisos de corridas enquanto o app estiver aberto.')
+          : p.subscribed ? 'Ativas: você é avisado mesmo com o app fechado.' : 'Receba avisos de corridas mesmo com o app fechado.' })}
+      ${p.local ? html`<div class="list-row"><div class="body"><div class="banner banner-warn">${raw(icon('info', 18))}<div>Mantenha o NTVS Car aberto (pode ficar em segundo plano). Com o app fechado ou o aparelho bloqueado por muito tempo, os avisos não chegam.</div></div></div></div>` : ''}
       ${p.subscribed ? html`<div class="list-row"><div class="body"><button class="btn btn-secondary btn-sm" type="button" data-act="st-test-push">${raw(icon('send', 16))}Enviar notificação de teste</button></div></div>` : ''}`;
   }
 
@@ -135,7 +140,7 @@ export function createSettings(el, { session, logout, version = '1.0.0' }) {
     else if (t.id === 'st-push') {
       t.disabled = true;
       try {
-        if (t.checked) { await enablePush(session.config.vapidPublicKey); toast('Notificações ativadas.'); } else { await disablePush(); toast('Notificações desativadas neste aparelho.'); }
+        if (t.checked) { await enablePush(session.config.vapidPublicKey); toast('Notificações ativadas.'); } else { await disablePush({ local: isLocal }); toast('Notificações desativadas neste aparelho.'); }
       } catch (e) {
         toast(e.code === 'denied' ? 'Permissão negada. Libere as notificações nas configurações do navegador.' : 'Não foi possível ativar as notificações neste aparelho.', { type: 'error' });
       }
@@ -146,7 +151,9 @@ export function createSettings(el, { session, logout, version = '1.0.0' }) {
 
   onAction({
     'st-test-push': (btn) => withBusy(btn, async () => {
-      try { await api.post('/push/test'); toast('Notificação enviada. Ela deve chegar em instantes.'); } catch (e) { toast(e.message, { type: 'error' }); }
+      try {
+        if (isLocal) { await notifyLocal('NTVS Car', 'Notificação de teste: os avisos estão funcionando.', { tag: 'teste', force: true }); toast('Notificação enviada.'); } else { await api.post('/push/test'); toast('Notificação enviada. Ela deve chegar em instantes.'); }
+      } catch (e) { toast(e.message, { type: 'error' }); }
     }),
     'st-test-geo': (btn) => withBusy(btn, async () => {
       try { const p = await getPosition({ timeout: 12000 }); toast(`Localização obtida · precisão de ${fmtDist(p.accuracy)}.`); } catch (e) { toast(geoErrorMessage(e), { type: 'error' }); }
