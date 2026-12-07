@@ -166,6 +166,7 @@ export function create({ session, logout }) {
     const ok = canComplete();
     if (ok && !S.arrived) {
       S.arrived = true;
+      sendIfDue(S.loc, true); // o servidor só libera "Concluir" com a posição de chegada: não espera o próximo ciclo de 5 s
       beep('soft'); buzz([200, 80, 200]); announce('Você chegou ao destino. O botão Concluir corrida está disponível.', true);
       render();
     } else if (!ok && S.arrived) { S.arrived = false; render(); }
@@ -429,7 +430,10 @@ export function create({ session, logout }) {
     },
     'd-complete': async (btn) => {
       try {
-        const { ride } = await withBusy(btn, () => api.post(`/driver/rides/${S.ride.id}/complete`));
+        const { ride } = await withBusy(btn, async () => {
+          if (S.loc) await sendIfDue(S.loc, true); // garante que o servidor tem a posição atual antes de validar a chegada
+          return api.post(`/driver/rides/${S.ride.id}/complete`);
+        });
         S.ride = null; S.done = ride; S.route = null; S.routeFor = ''; S.arrived = false;
         if (!S.available) stopTracking();
         render(); toast('Corrida concluída.'); beep('soft'); buzz([100, 60, 100]);
