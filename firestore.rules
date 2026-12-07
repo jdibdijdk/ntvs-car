@@ -1,0 +1,380 @@
+rules_version = '2';
+
+// NTVS Car · regras de segurança do Firestore.
+//
+// No plano gratuito (Spark) não existe servidor próprio: estas regras SÃO o servidor de confiança.
+// Elas decidem quem lê o quê e quais transições de corrida cada perfil pode fazer:
+//
+//   searching ─(motorista aceita)─▶ accepted ─(inicia)─▶ in_progress ─(chega)─▶ completed
+//       │  ▲                          │
+//       │  └──── motorista desiste ───┘
+//       ├──(ninguém aceita no prazo)─▶ no_driver ─(enfermagem tenta de novo)─▶ searching
+//       └──(enfermagem/admin cancela)─▶ cancelled
+//
+// Perfil de cada conta: documento uids/{authUid} = { userId, role, active } (escrito só pelo administrador).
+// Prazos (oferta e busca) são medidos com o relógio do SERVIDOR: o app grava serverTimestamp() + duração
+// e as regras comparam com request.time, então o relógio do celular não influencia nada.
+// Limite do Firestore: no máximo 10 documentos distintos consultados por operação (20 por lote).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ───────────── caminhos ───────────── */
+    function uidDoc(a) { return /databases/$(database)/documents/uids/$(a); }
+    function userDoc(id) { return /databases/$(database)/documents/users/$(string(id)); }
+    function rideDoc(id) { return /databases/$(database)/documents/rides/$(string(id)); }
+    function offerDoc(id) { return /databases/$(database)/documents/offers/$(id); }
+    function driverDoc(id) { return /databases/$(database)/documents/driver_state/$(string(id)); }
+    function nurseActiveDoc(id) { return /databases/$(database)/documents/nurse_active/$(string(id)); }
+    function ridesCounter() { return /databases/$(database)/documents/counters/rides; }
+    function bootstrapDoc() { return /databases/$(database)/documents/meta/bootstrap; }
+    function claimDoc(a) { return /databases/$(database)/documents/setup_claims/$(a); }
+    function setupDoc() { return /databases/$(database)/documents/config/setup; }
+    function systemDoc() { return /databases/$(database)/documents/settings/system; }
+
+    /* ───────────── identidade ───────────── */
+    function signedIn() { return request.auth != null; }
+    function me() { return get(uidDoc(request.auth.uid)).data; }
+    function isActive() { return signedIn() && exists(uidDoc(request.auth.uid)) && me().active == true; }
+    function isRole(r) { return isActive() && me().role == r; }
+    function isAdmin() { return isRole('admin'); }
+    function myId() { return me().userId; }
+    function isMe(id) { return isActive() && me().userId == id; }
+    function nowMs() { return request.time.toMillis(); }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function validLat(v) { return v == null || (v is number && v >= -90 && v <= 90); }
+    function validLng(v) { return v == null || (v is number && v >= -180 && v <= 180); }
+    // Oferta (ou current_offer da corrida): vence quando o relógio do servidor passa de offered_at + duration_ms.
+    function lapsed(o) { return nowMs() >= o.offered_at.toMillis() + o.duration_ms; }
+
+    /* Primeiro administrador: só enquanto meta/bootstrap não existe e com o código de instalação que o
+       dono criou no console (config/setup.code). Tudo acontece em UM lote (batch) feito pela conta nova. */
+    function claimOk(authUid) {
+      return signedIn() && request.auth.uid == authUid
+        && !exists(bootstrapDoc())
+        && getAfter(bootstrapDoc()).data.uid == authUid;
+    }
+
+    match /meta/bootstrap {
+      allow get: if true;                       // o app só precisa saber se a instalação já foi feita
+      allow create: if signedIn() && !exists(bootstrapDoc())
+        && request.resource.data.keys().hasOnly(['uid', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(claimDoc(request.auth.uid)).data.code == get(setupDoc()).data.code;
+      allow update, delete: if false;
+    }
+    match /setup_claims/{authUid} {
+      allow create: if signedIn() && request.auth.uid == authUid && !exists(bootstrapDoc());
+    }
+    // config/setup (código de instalação) não tem regra: o app nunca lê; só as regras acima o consultam.
+
+    /* ───────────── contas ───────────── */
+    match /uids/{authUid} {
+      allow get: if signedIn() && request.auth.uid == authUid;
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        || (claimOk(authUid) && request.resource.data.role == 'admin' && request.resource.data.userId == 1 && request.resource.data.active == true);
+      allow update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isAdmin() || isMe(int(userId));
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        || (userId == '1' && claimOk(request.auth.uid) && request.resource.data.role == 'admin');
+      allow update: if isAdmin()
+        || (isMe(int(userId)) && onlyChanges(['phone', 'last_login_at', 'must_change_password'])
+            && request.resource.data.phone is string && request.resource.data.phone.size() <= 30
+            && request.resource.data.must_change_password in [resource.data.must_change_password, false]);
+    }
+
+    // login → e-mail interno da conta. Leitura pública de UM documento (sem listagem).
+    match /logins/{login} {
+      allow get: if true;
+      allow create: if isAdmin() || (claimOk(request.auth.uid) && request.resource.data.userId == 1);
+      allow update, delete: if isAdmin();
+    }
+
+    match /settings/{doc} {
+      allow get: if isActive();
+      allow create: if isAdmin() || (doc == 'system' && claimOk(request.auth.uid));
+      allow update, delete: if isAdmin();
+    }
+
+    // Relógio do servidor: o app grava e relê para descobrir a diferença entre o relógio do celular e o do servidor.
+    match /clock/{authUid} {
+      allow get: if signedIn() && request.auth.uid == authUid;
+      allow create, update: if signedIn() && request.auth.uid == authUid && request.resource.data.keys().hasOnly(['t']) && request.resource.data.t == request.time;
+    }
+
+    match /counters/users {
+      allow get: if isAdmin();
+      allow create: if isAdmin() || (claimOk(request.auth.uid) && request.resource.data.n == 1);
+      allow update: if isAdmin() && request.resource.data.n == resource.data.n + 1;
+    }
+    match /counters/rides {
+      allow get: if isRole('nurse') || isAdmin();
+      allow create: if (isRole('nurse') || isAdmin()) && request.resource.data.n == 1;
+      allow update: if (isRole('nurse') || isAdmin()) && request.resource.data.n == resource.data.n + 1;
+    }
+
+    /* ───────────── motoristas: posição, disponibilidade e travas de despacho ───────────── */
+    match /driver_state/{userId} {
+      // A enfermagem vê motoristas disponíveis (para despachar), o motorista da própria corrida e quem recebeu sua oferta.
+      function nurseSeesDriver() {
+        return isRole('nurse')
+          && (resource.data.available == true
+              || (resource.data.ride_id != null && get(rideDoc(resource.data.ride_id)).data.nurse_id == myId())
+              || (resource.data.pending_offer != null && get(offerDoc(resource.data.pending_offer)).data.nurse_id == myId()));
+      }
+      // O motorista atualiza a própria posição/disponibilidade. Só pode LIMPAR a reserva de oferta; a trava
+      // de corrida (ride_id) só pode apontar para uma corrida que, depois do lote, é dele.
+      function driverSelf() {
+        let n = request.resource.data;
+        let r = resource.data;
+        return isRole('driver') && isMe(int(userId))
+          && onlyChanges(['available', 'lat', 'lng', 'accuracy', 'heading', 'speed', 'loc_at', 'updated_at', 'ride_id', 'pending_offer'])
+          && validLat(n.lat) && validLng(n.lng)
+          && (n.ride_id == r.ride_id || n.ride_id == null || getAfter(rideDoc(n.ride_id)).data.driver_id == myId())
+          && (n.pending_offer == r.pending_offer || n.pending_offer == null)
+          && (n.loc_at == r.loc_at || n.loc_at == request.time);
+      }
+      // Quem despacha reserva o motorista para UMA oferta por vez…
+      function dispatcherLock() {
+        let n = request.resource.data;
+        let r = resource.data;
+        return isRole('nurse') && onlyChanges(['pending_offer'])
+          && r.available == true && r.pending_offer == null && r.ride_id == null
+          && n.pending_offer is string
+          && getAfter(offerDoc(n.pending_offer)).data.driver_id == int(userId)
+          && getAfter(offerDoc(n.pending_offer)).data.nurse_id == myId()
+          && getAfter(offerDoc(n.pending_offer)).data.status == 'pending';
+      }
+      // …e libera as reservas ligadas às próprias ofertas/corridas.
+      function dispatcherClear() {
+        let n = request.resource.data;
+        let r = resource.data;
+        return isRole('nurse') && onlyChanges(['pending_offer', 'ride_id'])
+          && (n.pending_offer == r.pending_offer
+              || (n.pending_offer == null && get(offerDoc(r.pending_offer)).data.nurse_id == myId()
+                  && getAfter(offerDoc(r.pending_offer)).data.status != 'pending'))
+          && (n.ride_id == r.ride_id
+              || (n.ride_id == null && get(rideDoc(r.ride_id)).data.nurse_id == myId()
+                  && getAfter(rideDoc(r.ride_id)).data.status == 'cancelled'));
+      }
+
+      allow get: if isAdmin() || isMe(int(userId)) || nurseSeesDriver();
+      // A enfermagem só lista motoristas DISPONÍVEIS (para escolher o mais próximo).
+      allow list: if isAdmin() || (isRole('nurse') && resource.data.available == true);
+      allow create: if isAdmin()
+        || (isRole('driver') && isMe(int(userId)) && request.resource.data.ride_id == null && request.resource.data.pending_offer == null
+            && request.resource.data.available == false);
+      allow update: if isAdmin() || driverSelf() || dispatcherLock() || dispatcherClear();
+      allow delete: if isAdmin();
+    }
+
+    /* ───────────── corridas ───────────── */
+    match /rides/{rideId} {
+      // Metros de tolerância do GPS + raio de chegada, convertidos em uma caixa em graus (≈ círculo; 1° ≈ 111 km,
+      // e 88 km por grau de longitude vale para todo o Brasil). A posição vem do mesmo lote (driver_state).
+      function arrived() {
+        let ds = getAfter(driverDoc(myId())).data;
+        let radius = exists(systemDoc()) ? get(systemDoc()).data.get('arrival_radius_m', 200) : 200;
+        let tol = ds.accuracy == null ? 0 : (ds.accuracy > 100 ? 100 : ds.accuracy);
+        let m = radius + tol;
+        return ds.lat != null && ds.loc_at != null
+          && nowMs() - ds.loc_at.toMillis() <= 120000
+          && math.abs(ds.lat - resource.data.dest_lat) <= m / 111000.0
+          && math.abs(ds.lng - resource.data.dest_lng) <= m / 88000.0;
+      }
+
+      /* enfermagem dona da corrida (faz o papel de "despachante" enquanto o app está aberto) */
+      function nurseDispatch() {   // oferece a corrida ao próximo motorista
+        let n = request.resource.data;
+        let r = resource.data;
+        return r.status == 'searching' && onlyChanges(['current_offer', 'attempts', 'offered_to'])
+          && r.current_offer == null && n.current_offer != null
+          && nowMs() < r.search_started_at.toMillis() + r.search_ms
+          && n.attempts == r.attempts + 1
+          && n.offered_to.size() == r.offered_to.size() + 1
+          && n.offered_to.hasAll(r.offered_to) && n.current_offer.driver_id in n.offered_to
+          && getAfter(offerDoc(n.current_offer.id)).data.ride_id == r.id
+          && getAfter(offerDoc(n.current_offer.id)).data.status == 'pending';
+      }
+      function nurseExpire() {     // a oferta venceu sem resposta
+        return onlyChanges(['current_offer']) && resource.data.current_offer != null
+          && request.resource.data.current_offer == null && lapsed(resource.data.current_offer);
+      }
+      function nurseNoDriver() {   // prazo total da busca esgotado
+        let r = resource.data;
+        return r.status == 'searching' && request.resource.data.status == 'no_driver'
+          && onlyChanges(['status']) && r.current_offer == null
+          && nowMs() >= r.search_started_at.toMillis() + r.search_ms;
+      }
+      function nurseRetry() {      // nova rodada de busca
+        let n = request.resource.data;
+        let r = resource.data;
+        return r.status == 'no_driver' && n.status == 'searching'
+          && onlyChanges(['status', 'round', 'search_started_at', 'search_ms', 'attempts', 'offered_to', 'current_offer'])
+          && n.round == r.round + 1 && n.attempts == 0 && n.offered_to.size() == 0 && n.current_offer == null
+          && n.search_started_at == request.time && n.search_ms >= 30000 && n.search_ms <= 900000;
+      }
+      function nurseCancel() {     // só antes de a corrida começar
+        let n = request.resource.data;
+        return resource.data.status in ['searching', 'accepted'] && n.status == 'cancelled'
+          && onlyChanges(['status', 'cancelled_at', 'cancelled_by', 'cancel_reason', 'current_offer'])
+          && n.cancelled_by == 'nurse' && n.cancelled_at == request.time && n.current_offer == null
+          && n.cancel_reason is string && n.cancel_reason.size() <= 200;
+      }
+      // O ramo é escolhido pelo estado atual ANTES de avaliar os detalhes: o Firestore limita cada avaliação a 1000 expressões.
+      function nurseUpdate() {
+        let s = resource.data.status;
+        return isRole('nurse') && resource.data.nurse_id == myId()
+          && ((s == 'searching' && (nurseDispatch() || nurseExpire() || nurseNoDriver() || nurseCancel()))
+              || (s == 'no_driver' && nurseRetry())
+              || (s == 'accepted' && nurseCancel()));
+      }
+
+      /* motorista */
+      function driverAccept() {
+        let n = request.resource.data;
+        let r = resource.data;
+        let u = get(userDoc(myId())).data;
+        return r.status == 'searching' && n.status == 'accepted'
+          && r.current_offer != null && r.current_offer.driver_id == myId()
+          && nowMs() < r.current_offer.offered_at.toMillis() + r.current_offer.duration_ms + 5000
+          && onlyChanges(['status', 'driver_id', 'driver', 'accepted_at', 'current_offer', 'offer_id'])
+          && n.driver_id == myId() && n.current_offer == null && n.accepted_at == request.time
+          && n.offer_id == r.current_offer.id
+          && n.driver == {'id': myId(), 'name': u.name, 'phone': u.phone, 'vehicle_model': u.vehicle_model, 'vehicle_plate': u.vehicle_plate}
+          && getAfter(offerDoc(r.current_offer.id)).data.status == 'accepted'
+          && get(driverDoc(myId())).data.ride_id == null
+          && getAfter(driverDoc(myId())).data.ride_id == r.id;
+      }
+      function driverDropOffer() { // recusa ou deixa vencer a própria oferta
+        let r = resource.data;
+        return onlyChanges(['current_offer']) && r.current_offer != null
+          && r.current_offer.driver_id == myId() && request.resource.data.current_offer == null
+          && getAfter(offerDoc(r.current_offer.id)).data.status in ['declined', 'expired'];
+      }
+      function driverStart() {
+        return resource.data.driver_id == myId() && resource.data.status == 'accepted' && request.resource.data.status == 'in_progress'
+          && onlyChanges(['status', 'started_at']) && request.resource.data.started_at == request.time;
+      }
+      function driverComplete() {
+        let n = request.resource.data;
+        return resource.data.driver_id == myId() && resource.data.status == 'in_progress' && n.status == 'completed'
+          && onlyChanges(['status', 'completed_at', 'completed_by', 'distance_m', 'distance_source'])
+          && n.completed_by == 'driver' && n.completed_at == request.time
+          && n.distance_m is number && n.distance_m >= 0 && n.distance_m <= 1000000
+          && n.distance_source in ['gps', 'estimate']
+          && getAfter(driverDoc(myId())).data.ride_id == null
+          && arrived();
+      }
+      function driverRelease() {   // desiste depois de aceitar: a corrida volta para a fila
+        let n = request.resource.data;
+        return resource.data.driver_id == myId() && resource.data.status == 'accepted' && n.status == 'searching'
+          && onlyChanges(['status', 'driver_id', 'driver', 'accepted_at', 'offer_id', 'search_started_at', 'search_ms'])
+          && n.driver_id == null && n.driver == null && n.accepted_at == null && n.offer_id == null
+          && n.search_started_at == request.time && n.search_ms >= 30000 && n.search_ms <= 900000
+          && getAfter(driverDoc(myId())).data.ride_id == null;
+      }
+      function driverUpdate() {
+        let s = resource.data.status;
+        return isRole('driver')
+          && ((s == 'searching' && (driverAccept() || driverDropOffer()))
+              || (s == 'accepted' && (driverStart() || driverRelease()))
+              || (s == 'in_progress' && driverComplete()));
+      }
+
+      function createOk() {
+        let n = request.resource.data;
+        return isRole('nurse') && n.nurse_id == myId()
+          && n.keys().hasOnly(['id', 'nurse_id', 'nurse_name', 'nurse_phone', 'driver_id', 'driver', 'offer_id', 'status', 'round',
+            'origin_lat', 'origin_lng', 'origin_address', 'dest_lat', 'dest_lng', 'dest_address', 'dest_is_ntvs', 'note',
+            'est_distance_m', 'est_duration_s', 'distance_m', 'distance_source', 'requested_at', 'search_started_at', 'search_ms',
+            'accepted_at', 'started_at', 'completed_at', 'cancelled_at', 'cancel_reason', 'cancelled_by', 'completed_by',
+            'attempts', 'offered_to', 'current_offer'])
+          && n.status == 'searching' && n.round == 1 && n.driver_id == null && n.driver == null && n.current_offer == null
+          && n.attempts == 0 && n.offered_to.size() == 0
+          && n.id == getAfter(ridesCounter()).data.n && string(n.id) == rideId
+          && getAfter(nurseActiveDoc(myId())).data.ride_id == n.id
+          && n.requested_at == request.time && n.search_started_at == request.time
+          && n.search_ms >= 30000 && n.search_ms <= 900000
+          && validLat(n.origin_lat) && validLng(n.origin_lng) && validLat(n.dest_lat) && validLng(n.dest_lng)
+          && n.origin_lat != null && n.origin_lng != null && n.dest_lat != null && n.dest_lng != null
+          && n.origin_address.size() <= 240 && n.dest_address.size() <= 240 && n.note.size() <= 280
+          && n.nurse_name == get(userDoc(myId())).data.name && n.nurse_phone == get(userDoc(myId())).data.phone;
+      }
+
+      allow get, list: if isAdmin() || isMe(resource.data.nurse_id) || isMe(resource.data.driver_id);
+      allow create: if createOk();
+      allow update: if isAdmin() || nurseUpdate() || driverUpdate();
+
+      // Rastro de GPS (blocos de pontos) gravado pelo motorista da corrida; só a administração lê.
+      match /points/{chunk} {
+        allow create, update: if isRole('driver') && get(rideDoc(rideId)).data.driver_id == myId()
+          && get(rideDoc(rideId)).data.status in ['accepted', 'in_progress'];
+        allow read: if isAdmin();
+      }
+    }
+
+    // Trava "uma corrida ativa por enfermeiro".
+    match /nurse_active/{nurseId} {
+      function newRideIsOwn() {
+        return getAfter(rideDoc(request.resource.data.ride_id)).data.nurse_id == int(nurseId)
+          && getAfter(rideDoc(request.resource.data.ride_id)).data.status == 'searching';
+      }
+      function rideEnded() {
+        return getAfter(rideDoc(resource.data.ride_id)).data.status in ['completed', 'cancelled', 'no_driver'];
+      }
+      // O motorista da corrida também lê a trava, para liberá-la ao concluir.
+      allow get: if isAdmin() || isMe(int(nurseId))
+        || (isRole('driver') && get(rideDoc(resource.data.ride_id)).data.driver_id == myId());
+      allow create: if isRole('nurse') && isMe(int(nurseId)) && newRideIsOwn();
+      // Reaproveita a trava quando a corrida anterior já terminou.
+      allow update: if isAdmin()
+        || (isRole('nurse') && isMe(int(nurseId)) && newRideIsOwn()
+            && get(rideDoc(resource.data.ride_id)).data.status in ['completed', 'cancelled', 'no_driver']);
+      allow delete: if isAdmin()
+        || (rideEnded() && (isMe(int(nurseId)) || (isRole('driver') && get(rideDoc(resource.data.ride_id)).data.driver_id == myId())));
+    }
+
+    /* ───────────── ofertas ───────────── */
+    match /offers/{offerId} {
+      function createOffer() {
+        let n = request.resource.data;
+        let ride = get(rideDoc(n.ride_id)).data;
+        return isRole('nurse') && n.nurse_id == myId() && n.status == 'pending'
+          && ride.status == 'searching' && ride.current_offer == null && ride.nurse_id == n.nurse_id
+          && ride.round == n.round && n.attempt == ride.attempts + 1
+          && offerId == 'r' + string(n.ride_id) + '_' + string(n.round) + '_' + string(n.attempt)
+          && n.offered_at == request.time && n.duration_ms >= 10000 && n.duration_ms <= 120000
+          && getAfter(rideDoc(n.ride_id)).data.current_offer.id == offerId
+          && getAfter(rideDoc(n.ride_id)).data.current_offer.offered_at == request.time
+          && getAfter(driverDoc(n.driver_id)).data.pending_offer == offerId;
+      }
+      function driverRespond() {
+        let n = request.resource.data;
+        let r = resource.data;
+        return isRole('driver') && isMe(r.driver_id) && onlyChanges(['status', 'responded_at']) && n.responded_at == request.time
+          && ((r.status == 'pending'
+                && ((n.status == 'accepted' && nowMs() < r.offered_at.toMillis() + r.duration_ms + 5000)
+                    || n.status == 'declined'
+                    || (n.status == 'expired' && lapsed(r))))
+              || (r.status == 'accepted' && n.status == 'released'));
+      }
+      function dispatcherClose() {
+        let n = request.resource.data;
+        let r = resource.data;
+        return isRole('nurse') && isMe(r.nurse_id) && onlyChanges(['status', 'responded_at']) && n.responded_at == request.time
+          && r.status == 'pending'
+          && ((n.status == 'expired' && lapsed(r)) || n.status == 'cancelled');
+      }
+
+      allow get: if isAdmin() || isMe(resource.data.driver_id) || isMe(resource.data.nurse_id);
+      allow list: if isAdmin();
+      allow create: if isAdmin() || createOffer();
+      allow update: if isAdmin() || driverRespond() || dispatcherClose();
+    }
+  }
+}

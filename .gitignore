@@ -6,3 +6,8 @@ data/
 cloudflare/dist/
 .wrangler/
 .dev.vars
+firebase-dist/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+firebase.emulators.json
