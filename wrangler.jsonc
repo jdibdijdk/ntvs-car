@@ -7,7 +7,9 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
 
-  // O app (HTML/JS/CSS/fontes/ícones) é gerado por `npm run build:cf` em cloudflare/dist.
+  // O app (HTML/JS/CSS/fontes/ícones) é gerado em cloudflare/dist. O wrangler roda este comando antes de publicar,
+  // então o deploy pelo Git (comando padrão `npx wrangler deploy`, sem etapa de build) também funciona.
+  "build": { "command": "node scripts/build-cloudflare.js" },
   "assets": {
     "directory": "./cloudflare/dist",
     "not_found_handling": "single-page-application",
