@@ -10,7 +10,9 @@
     "dev": "node --watch --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"test/*.test.js\"",
     "vendor": "node scripts/build-vendor.js",
-    "icons": "node scripts/build-icons.js"
+    "icons": "node scripts/build-icons.js",
+    "pwa-icons": "node scripts/build-pwa-icons.js",
+    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
   },
   "dependencies": {
     "express": "^5.1.0",

@@ -1,1 +1,33 @@
-<!doctype html><title>x</title>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NTVS Car</title>
+  <meta name="description" content="Solicite um motorista para a equipe de enfermagem do Núcleo Técnico de Vigilância em Saúde. GAT-06 - PET-Saúde.">
+  <meta name="theme-color" content="#f5f7f7" id="meta-theme">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="NTVS Car">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="preload" href="/fonts/poppins-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/poppins-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/poppins.css">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme-init.js"></script>
+</head>
+<body>
+  <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="alert-live" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  <div id="app" class="app"><div class="boot" aria-label="Carregando"><div class="boot-mark"></div></div></div>
+  <div id="toasts" class="toasts"></div>
+  <noscript><p style="padding:24px;font-family:sans-serif">O NTVS Car precisa do JavaScript ativado para funcionar.</p></noscript>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
