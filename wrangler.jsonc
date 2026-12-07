@@ -1,0 +1,32 @@
+// NTVS Car · Cloudflare Workers (site/PWA + API) com Durable Object + SQLite.
+// Deploy: npm run deploy   (veja o README: "Rodando no Cloudflare")
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ntvs-car",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // O app (HTML/JS/CSS/fontes/ícones) é gerado por `npm run build:cf` em cloudflare/dist.
+  "assets": {
+    "directory": "./cloudflare/dist",
+    "not_found_handling": "single-page-application",
+    // Só a API passa pelo código do Worker; o resto é servido direto como arquivo (rápido e sem custo de execução).
+    "run_worker_first": ["/api/*", "/healthz"]
+  },
+
+  // Um único Durable Object com SQLite guarda o banco, o tempo real (SSE) e o despacho de motoristas.
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "NtvsHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NtvsHub"] }],
+
+  // A biblioteca "web-push" usa módulos de rede do Node; no Workers entra uma versão só com WebCrypto.
+  "alias": { "web-push": "./cloudflare/web-push-lite.js" },
+
+  "vars": {
+    "NODE_ENV": "production",
+    "TRUST_PROXY": "1"
+    // Opcionais (veja .env.example): TILE_URL, NOMINATIM_URL, OSRM_URL, GEO_USER_AGENT, VAPID_SUBJECT…
+  },
+
+  "observability": { "enabled": true }
+}

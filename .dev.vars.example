@@ -1,0 +1,4 @@
+# Copie para .dev.vars — usado só por `npm run cf:dev` (teste local do Worker). Nunca faça commit do .dev.vars.
+ADMIN_PASSWORD=troque-esta-senha
+# Local é HTTP puro: desliga o cookie "Secure" (no Cloudflare de verdade o HTTPS é automático).
+COOKIE_SECURE=0

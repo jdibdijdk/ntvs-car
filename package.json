@@ -4,7 +4,9 @@
   "description": "NTVS Car — PWA para solicitação de motoristas pela equipe de enfermagem do Núcleo Técnico de Vigilância em Saúde. GAT-06 · PET-Saúde.",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --watch --disable-warning=ExperimentalWarning server/index.js",
@@ -12,7 +14,11 @@
     "vendor": "node scripts/build-vendor.js",
     "icons": "node scripts/build-icons.js",
     "pwa-icons": "node scripts/build-pwa-icons.js",
-    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
+    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
+    "build:cf": "node scripts/build-cloudflare.js",
+    "cf:dev": "npm run build:cf && wrangler dev",
+    "deploy": "npm run build:cf && wrangler deploy",
+    "cf:logs": "wrangler tail"
   },
   "dependencies": {
     "express": "^5.1.0",
@@ -21,6 +27,7 @@
   "devDependencies": {
     "@fontsource/poppins": "^5.2.0",
     "leaflet": "^1.9.4",
-    "lucide-static": "^1.88.0"
+    "lucide-static": "^1.88.0",
+    "wrangler": "^4.171.1"
   }
 }
