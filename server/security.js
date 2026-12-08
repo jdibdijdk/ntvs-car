@@ -27,7 +27,7 @@ export function securityHeaders({ tileUrl, hsts }) {
   const h = {
     'Content-Security-Policy': buildCsp(tileUrl),
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'same-origin',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Frame-Options': 'DENY',
     'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
   };
